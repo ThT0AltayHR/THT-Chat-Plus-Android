@@ -42,8 +42,8 @@ dependencies {
     implementation 'com.google.firebase:firebase-auth:22.3.1'
     implementation 'com.google.firebase:firebase-database:20.3.0'
     implementation 'com.google.firebase:firebase-storage:20.3.0'
-    // WebRTC for voice calls (uses org.webrtc.* namespace)
-    implementation 'io.getstream:webrtc-android:1.1.1'
+    // WebRTC for voice calls — stream-webrtc-android v1.x keeps org.webrtc.* namespace
+    implementation 'io.getstream:stream-webrtc-android:1.1.1'
     // OkHttp for link preview
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     // Jsoup for HTML parsing (link preview OG tags)

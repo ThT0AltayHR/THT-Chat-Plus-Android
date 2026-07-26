@@ -20,11 +20,11 @@ jobs:
       - name: Kaynak kodu al
         uses: actions/checkout@v4
 
-      - name: Java 17 kur
+      - name: Java 11 kur (AGP 7.x uyumlu)
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "11"
 
       - name: Gradle izni ver
         run: chmod +x gradlew
@@ -64,12 +64,12 @@ jobs:
 
             > Otomatik derleme — push: `${{ github.sha }}`
 
-            ### Yeni Özellikler
+            ### Özellikler
             - 🎙️ Sesli mesaj (basılı tut → bırak gönder)
             - 📞 WebRTC gerçek zamanlı sesli arama
-            - 👥 Discord benzeri tam grup sistemi (admin/moderatör/üye)
+            - 👥 Discord benzeri tam grup sistemi
             - 🔗 Link önizleme (OG etiketleri)
-            - 🎭 Anonymous hacker maskesi ikon
+            - 🎭 Anonymous hacker maskesi uygulama ikonu
 
             ### Kurulum
             APK dosyasını indir → Bilinmeyen kaynaklar izni ver → Kur
