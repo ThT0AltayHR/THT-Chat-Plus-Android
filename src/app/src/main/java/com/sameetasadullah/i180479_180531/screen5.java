@@ -44,12 +44,12 @@ public class screen5 extends ScreenshotDetectionActivity {
     private static final int PICK_IMAGE = 1;
     private static final int REQ_AUDIO_PERM = 200;
 
-    ImageView backButton, makeCall, cameraImage, voiceMsgBtn, sendImageBtn;
+    ImageView backButton, makeCall, cameraImage, voiceMsgBtn, sendBtn;
     RecyclerView recyclerView;
     screen5RVAdaptor adaptor;
     List<message> messageList;
     TextView name, onlineStatus;
-    EditText message;
+    EditText messageInput;
     Chronometer chronometer;
 
     FirebaseDatabase database;
@@ -67,19 +67,19 @@ public class screen5 extends ScreenshotDetectionActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_screen5);
 
-        backButton = findViewById(R.id.back_button);
-        makeCall = findViewById(R.id.make_call);
-        recyclerView = findViewById(R.id.rv_messages);
-        name = findViewById(R.id.name);
-        onlineStatus = findViewById(R.id.online_status);
-        message = findViewById(R.id.message);
-        cameraImage = findViewById(R.id.camera_image);
-        voiceMsgBtn = findViewById(R.id.voice_msg_btn);
-        sendImageBtn = cameraImage;
-        chronometer = findViewById(R.id.chronometer);
+        backButton    = findViewById(R.id.back_button);
+        makeCall      = findViewById(R.id.make_call);
+        recyclerView  = findViewById(R.id.rv_messages);
+        name          = findViewById(R.id.name);
+        onlineStatus  = findViewById(R.id.online_status);
+        messageInput  = findViewById(R.id.message);
+        cameraImage   = findViewById(R.id.camera_image);
+        voiceMsgBtn   = findViewById(R.id.voice_msg_btn);
+        sendBtn       = findViewById(R.id.send_button);
+        chronometer   = findViewById(R.id.chronometer);
 
         database = FirebaseDatabase.getInstance();
-        myRef = database.getReference("Messages");
+        myRef  = database.getReference("Messages");
         myRef.keepSynced(true);
         myRef1 = database.getReference("Accounts");
         myRef1.keepSynced(true);
@@ -91,27 +91,29 @@ public class screen5 extends ScreenshotDetectionActivity {
         adaptor = new screen5RVAdaptor(screen5.this, messageList);
 
         receiverID = getIntent().getStringExtra("receiverID");
+        if (receiverID == null) { finish(); return; }
 
         LinearLayoutManager layoutManager = new LinearLayoutManager(this);
         layoutManager.setStackFromEnd(true);
         recyclerView.setLayoutManager(layoutManager);
         recyclerView.setAdapter(adaptor);
 
-        backButton.setOnClickListener(v -> { minimized = false; finish(); });
+        if (backButton != null)
+            backButton.setOnClickListener(v -> { minimized = false; finish(); });
 
         // Voice call button
         if (makeCall != null) {
             makeCall.setOnClickListener(v -> {
                 if (receiverAccount == null) return;
                 Intent intent = new Intent(screen5.this, screen11.class);
-                intent.putExtra("name", receiverAccount.getFirstName() + " " + receiverAccount.getLastName());
+                intent.putExtra("name", safeFullName(receiverAccount));
                 intent.putExtra("receiverId", receiverID);
                 intent.putExtra("isCaller", true);
                 startActivity(intent);
             });
         }
 
-        // Image send
+        // Image pick
         if (cameraImage != null) {
             cameraImage.setOnClickListener(v -> {
                 Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
@@ -120,11 +122,11 @@ public class screen5 extends ScreenshotDetectionActivity {
             });
         }
 
-        // Voice message: hold to record
+        // Voice message: hold to record, release to send
         if (voiceMsgBtn != null) {
             voiceMsgBtn.setOnTouchListener((v, event) -> {
                 if (event.getAction() == MotionEvent.ACTION_DOWN) {
-                    requestAudioAndRecord();
+                    requestAudioAndStartRecord();
                     return true;
                 } else if (event.getAction() == MotionEvent.ACTION_UP
                         || event.getAction() == MotionEvent.ACTION_CANCEL) {
@@ -135,19 +137,19 @@ public class screen5 extends ScreenshotDetectionActivity {
             });
         }
 
-        // Send text on IME action
-        message.setOnEditorActionListener((v, actionId, event) -> {
-            if (actionId == EditorInfo.IME_ACTION_SEND
-                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
-                    && event.getAction() == KeyEvent.ACTION_DOWN)) {
-                sendTextMessage();
-                return true;
-            }
-            return false;
-        });
+        // Send text message on IME action
+        if (messageInput != null) {
+            messageInput.setOnEditorActionListener((v, actionId, event) -> {
+                if (actionId == EditorInfo.IME_ACTION_SEND
+                        || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                            && event.getAction() == KeyEvent.ACTION_DOWN)) {
+                    sendTextMessage();
+                    return true;
+                }
+                return false;
+            });
+        }
 
-        // Also handle a send button if present
-        ImageView sendBtn = findViewById(R.id.send_button);
         if (sendBtn != null) sendBtn.setOnClickListener(v -> sendTextMessage());
 
         // Load receiver info
@@ -156,9 +158,12 @@ public class screen5 extends ScreenshotDetectionActivity {
             public void onDataChange(@NonNull DataSnapshot snapshot) {
                 receiverAccount = snapshot.getValue(Account.class);
                 if (receiverAccount == null) return;
-                name.setText(receiverAccount.getFirstName() + " " + receiverAccount.getLastName());
-                onlineStatus.setText("online".equals(receiverAccount.getState()) ? "Çevrimiçi"
-                        : "Son görülme: " + receiverAccount.getLastSeenTime());
+                if (name != null) name.setText(safeFullName(receiverAccount));
+                if (onlineStatus != null) {
+                    onlineStatus.setText("online".equals(receiverAccount.getState())
+                            ? "Çevrimiçi"
+                            : "Son görülme: " + receiverAccount.getLastSeenTime());
+                }
                 adaptor.setReceiverDP(receiverAccount.getDp());
                 adaptor.notifyDataSetChanged();
             }
@@ -192,7 +197,8 @@ public class screen5 extends ScreenshotDetectionActivity {
                         }
                     }
                 }
-                @Override public void onChildRemoved(@NonNull DataSnapshot snapshot) {
+                @Override
+                public void onChildRemoved(@NonNull DataSnapshot snapshot) {
                     String key = snapshot.getKey();
                     messageList.removeIf(m -> key != null && key.equals(m.getKey()));
                     adaptor.notifyDataSetChanged();
@@ -205,33 +211,56 @@ public class screen5 extends ScreenshotDetectionActivity {
         updateUserStatus("online");
     }
 
+    // ── Screenshot detection (correct interface override) ──────────────────────
+    @Override
+    public void onScreenCaptured(String path) {
+        notifyScreenshotTaken();
+    }
+
+    @Override
+    public void onScreenCapturedWithDeniedPermission() {
+        notifyScreenshotTaken();
+    }
+
+    private void notifyScreenshotTaken() {
+        if (mAuth.getCurrentUser() == null || receiverID == null) return;
+        String myUID = mAuth.getCurrentUser().getUid();
+        String timestamp = new SimpleDateFormat("hh:mm a").format(Calendar.getInstance().getTime());
+        String msgKey = myRef.push().getKey();
+        if (msgKey == null) return;
+        message ssMsg = new message("📸 Ekran görüntüsü alındı", timestamp, "",
+                msgKey, receiverID, myUID, "");
+        ssMsg.setType("text");
+        myRef.child(myUID).child(receiverID).child(msgKey).setValue(ssMsg);
+        myRef.child(receiverID).child(myUID).child(msgKey).setValue(ssMsg);
+    }
+
+    // ── Send text ──────────────────────────────────────────────────────────────
     private void sendTextMessage() {
-        String text = message.getText().toString().trim();
+        if (messageInput == null) return;
+        String text = messageInput.getText().toString().trim();
         if (text.isEmpty()) return;
-        if (mAuth.getCurrentUser() == null) return;
+        if (mAuth.getCurrentUser() == null || receiverID == null) return;
 
         String myUID = mAuth.getCurrentUser().getUid();
         String timestamp = new SimpleDateFormat("hh:mm a").format(Calendar.getInstance().getTime());
         String msgKey = myRef.push().getKey();
         if (msgKey == null) return;
 
-        // Check if message contains a URL
         boolean hasLink = LinkPreviewHelper.containsUrl(text);
-        String linkUrl = hasLink ? LinkPreviewHelper.extractUrl(text) : null;
+        String linkUrl  = hasLink ? LinkPreviewHelper.extractUrl(text) : null;
 
-        com.turkhackteam.org.message newMsg = new com.turkhackteam.org.message(
-                text, timestamp, "", msgKey, receiverID, myUID, "");
+        message newMsg = new message(text, timestamp, "", msgKey, receiverID, myUID, "");
         newMsg.setType(hasLink ? "link" : "text");
         if (linkUrl != null) newMsg.setLinkUrl(linkUrl);
 
-        // Save to both sender and receiver paths
         myRef.child(myUID).child(receiverID).child(msgKey).setValue(newMsg);
         myRef.child(receiverID).child(myUID).child(msgKey).setValue(newMsg);
-        message.setText("");
+        messageInput.setText("");
 
-        // Fetch link preview async if URL detected
         if (hasLink && linkUrl != null) {
-            LinkPreviewHelper.fetchPreview(linkUrl, preview -> {
+            final String finalLink = linkUrl;
+            LinkPreviewHelper.fetchPreview(finalLink, preview -> {
                 if (preview == null) return;
                 myRef.child(myUID).child(receiverID).child(msgKey).child("linkTitle").setValue(preview.title);
                 myRef.child(myUID).child(receiverID).child(msgKey).child("linkDescription").setValue(preview.description);
@@ -243,7 +272,8 @@ public class screen5 extends ScreenshotDetectionActivity {
         }
     }
 
-    private void requestAudioAndRecord() {
+    // ── Voice recording ────────────────────────────────────────────────────────
+    private void requestAudioAndStartRecord() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this,
@@ -254,25 +284,27 @@ public class screen5 extends ScreenshotDetectionActivity {
     }
 
     @Override
-    public void onRequestPermissionsResult(int requestCode, @NonNull String[] perms, @NonNull int[] grants) {
-        super.onRequestPermissionsResult(requestCode, perms, grants);
-        if (requestCode == REQ_AUDIO_PERM && grants.length > 0
-                && grants[0] == PackageManager.PERMISSION_GRANTED) {
+    public void onRequestPermissionsResult(int requestCode,
+                                           @NonNull String[] permissions,
+                                           @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_AUDIO_PERM
+                && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             startVoiceRecording();
         }
     }
 
     private void startVoiceRecording() {
         if (isRecording) return;
-        boolean ok = audioRecorder.startRecording();
-        if (ok) {
+        if (audioRecorder.startRecording()) {
             isRecording = true;
             if (chronometer != null) {
                 chronometer.setVisibility(View.VISIBLE);
                 chronometer.setBase(SystemClock.elapsedRealtime());
                 chronometer.start();
             }
-            Toast.makeText(this, "Kayıt başladı — bırakınca gönderilir", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Kayıt başladı — parmağınızı kaldırınca gönderilir", Toast.LENGTH_SHORT).show();
         } else {
             Toast.makeText(this, "Kayıt başlatılamadı", Toast.LENGTH_SHORT).show();
         }
@@ -284,7 +316,7 @@ public class screen5 extends ScreenshotDetectionActivity {
         isRecording = false;
 
         String filePath = audioRecorder.stopRecording();
-        if (filePath == null || mAuth.getCurrentUser() == null) return;
+        if (filePath == null || mAuth.getCurrentUser() == null || receiverID == null) return;
 
         String myUID = mAuth.getCurrentUser().getUid();
         String audioId = UUID.randomUUID().toString();
@@ -298,12 +330,10 @@ public class screen5 extends ScreenshotDetectionActivity {
                                     .format(Calendar.getInstance().getTime());
                             String msgKey = myRef.push().getKey();
                             if (msgKey == null) return;
-
-                            com.turkhackteam.org.message voiceMsg = new com.turkhackteam.org.message(
-                                    "🎵 Sesli mesaj", timestamp, "", msgKey, receiverID, myUID, "");
+                            message voiceMsg = new message("🎵 Sesli mesaj",
+                                    timestamp, "", msgKey, receiverID, myUID, "");
                             voiceMsg.setType("voice");
                             voiceMsg.setVoiceUrl(uri.toString());
-
                             myRef.child(myUID).child(receiverID).child(msgKey).setValue(voiceMsg);
                             myRef.child(receiverID).child(myUID).child(msgKey).setValue(voiceMsg);
                         }))
@@ -311,12 +341,14 @@ public class screen5 extends ScreenshotDetectionActivity {
                         Toast.makeText(this, "Sesli mesaj gönderilemedi", Toast.LENGTH_SHORT).show());
     }
 
+    // ── Image send ─────────────────────────────────────────────────────────────
     @Override
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == PICK_IMAGE && resultCode == RESULT_OK && data != null && data.getData() != null) {
+        if (requestCode == PICK_IMAGE && resultCode == RESULT_OK
+                && data != null && data.getData() != null) {
             Uri imageUri = data.getData();
-            if (mAuth.getCurrentUser() == null) return;
+            if (mAuth.getCurrentUser() == null || receiverID == null) return;
             String myUID = mAuth.getCurrentUser().getUid();
             String imgId = UUID.randomUUID().toString();
             StorageReference imgRef = storageReference.child(imgId + ".jpg");
@@ -327,8 +359,8 @@ public class screen5 extends ScreenshotDetectionActivity {
                                         .format(Calendar.getInstance().getTime());
                                 String msgKey = myRef.push().getKey();
                                 if (msgKey == null) return;
-                                com.turkhackteam.org.message imgMsg = new com.turkhackteam.org.message(
-                                        "", timestamp, imgId, msgKey, receiverID, myUID, uri.toString());
+                                message imgMsg = new message("", timestamp, imgId,
+                                        msgKey, receiverID, myUID, uri.toString());
                                 imgMsg.setType("image");
                                 myRef.child(myUID).child(receiverID).child(msgKey).setValue(imgMsg);
                                 myRef.child(receiverID).child(myUID).child(msgKey).setValue(imgMsg);
@@ -338,35 +370,29 @@ public class screen5 extends ScreenshotDetectionActivity {
         }
     }
 
-    @Override
-    public void onScreenCaptured(String path) {
-        if (mAuth.getCurrentUser() == null) return;
-        String myUID = mAuth.getCurrentUser().getUid();
-        String timestamp = new SimpleDateFormat("hh:mm a").format(Calendar.getInstance().getTime());
-        String msgKey = myRef.push().getKey();
-        if (msgKey == null) return;
-        com.turkhackteam.org.message ssMsg = new com.turkhackteam.org.message(
-                "📸 Ekran görüntüsü alındı", timestamp, "", msgKey, receiverID, myUID, "");
-        ssMsg.setType("text");
-        myRef.child(myUID).child(receiverID).child(msgKey).setValue(ssMsg);
-        myRef.child(receiverID).child(myUID).child(msgKey).setValue(ssMsg);
+    // ── Helpers ────────────────────────────────────────────────────────────────
+    private String safeFullName(Account acc) {
+        if (acc == null) return "Kullanıcı";
+        String first = acc.getFirstName() != null ? acc.getFirstName() : "";
+        String last  = acc.getLastName()  != null ? acc.getLastName()  : "";
+        return (first + " " + last).trim();
     }
 
     private void updateUserStatus(String state) {
-        if (mAuth.getCurrentUser() == null || mAuth.getUid() == null) return;
-        DatabaseReference reference = FirebaseDatabase.getInstance().getReference("Accounts");
+        if (mAuth.getCurrentUser() == null) return;
+        DatabaseReference ref = FirebaseDatabase.getInstance().getReference("Accounts");
         Calendar cal = Calendar.getInstance();
         String date = new SimpleDateFormat("MMM dd, yyyy").format(cal.getTime());
         String time = new SimpleDateFormat("hh:mm a").format(cal.getTime());
-        reference.child(mAuth.getUid()).child("state").setValue(state);
-        reference.child(mAuth.getUid()).child("lastSeenTime").setValue(time);
-        reference.child(mAuth.getUid()).child("lastSeenDate").setValue(date);
+        ref.child(mAuth.getUid()).child("state").setValue(state);
+        ref.child(mAuth.getUid()).child("lastSeenTime").setValue(time);
+        ref.child(mAuth.getUid()).child("lastSeenDate").setValue(date);
     }
 
     @Override public void onBackPressed() { super.onBackPressed(); minimized = false; }
-    @Override public void onStart()   { super.onStart();  updateUserStatus("online");  minimized = true; }
-    @Override public void onResume()  { super.onResume(); updateUserStatus("online");  minimized = true; }
-    @Override public void onStop()    { super.onStop();   if (minimized) updateUserStatus("offline"); }
+    @Override public void onStart()  { super.onStart();  updateUserStatus("online");  minimized = true; }
+    @Override public void onResume() { super.onResume(); updateUserStatus("online");  minimized = true; }
+    @Override public void onStop()   { super.onStop();   if (minimized) updateUserStatus("offline"); }
     @Override public void onDestroy() {
         super.onDestroy();
         if (minimized) updateUserStatus("offline");

@@ -1,6 +1,8 @@
 package com.turkhackteam.org;
 
+import android.Manifest;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -12,8 +14,11 @@ import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -36,6 +41,7 @@ import java.util.UUID;
 
 public class GroupChannelChatActivity extends AppCompatActivity {
     private static final int PICK_IMAGE = 2;
+    private static final int REQ_AUDIO  = 201;
 
     String groupId, channelId, channelName, groupName, myRole;
     String myUid, myName, myDp;
@@ -60,11 +66,13 @@ public class GroupChannelChatActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_group_channel_chat);
 
-        groupId = getIntent().getStringExtra("groupId");
-        channelId = getIntent().getStringExtra("channelId");
+        groupId     = getIntent().getStringExtra("groupId");
+        channelId   = getIntent().getStringExtra("channelId");
         channelName = getIntent().getStringExtra("channelName");
-        groupName = getIntent().getStringExtra("groupName");
-        myRole = getIntent().getStringExtra("myRole");
+        groupName   = getIntent().getStringExtra("groupName");
+        myRole      = getIntent().getStringExtra("myRole");
+
+        if (groupId == null || channelId == null) { finish(); return; }
 
         mAuth = FirebaseAuth.getInstance();
         if (mAuth.getCurrentUser() == null) { finish(); return; }
@@ -73,41 +81,46 @@ public class GroupChannelChatActivity extends AppCompatActivity {
         messagesRef = FirebaseDatabase.getInstance()
                 .getReference("GroupMessages").child(groupId).child(channelId);
         messagesRef.keepSynced(true);
-        storageRef = FirebaseStorage.getInstance().getReference("GroupMedia").child(groupId);
+        storageRef  = FirebaseStorage.getInstance().getReference("GroupMedia").child(groupId);
         audioRecorder = new AudioRecorderHelper(this);
 
-        recyclerView = findViewById(R.id.rv_messages);
-        messageInput = findViewById(R.id.message_input);
-        sendBtn = findViewById(R.id.send_btn);
-        attachBtn = findViewById(R.id.attach_btn);
-        voiceMsgBtn = findViewById(R.id.voice_msg_btn);
-        backBtn = findViewById(R.id.back_btn);
+        recyclerView  = findViewById(R.id.rv_messages);
+        messageInput  = findViewById(R.id.message_input);
+        sendBtn       = findViewById(R.id.send_btn);
+        attachBtn     = findViewById(R.id.attach_btn);
+        voiceMsgBtn   = findViewById(R.id.voice_msg_btn);
+        backBtn       = findViewById(R.id.back_btn);
         channelNameTv = findViewById(R.id.channel_name);
-        chronometer = findViewById(R.id.chronometer);
+        chronometer   = findViewById(R.id.chronometer);
 
-        channelNameTv.setText("# " + channelName);
+        if (channelNameTv != null && channelName != null)
+            channelNameTv.setText("# " + channelName);
 
         adapter = new GroupChannelAdapter(this, messageList, myUid, groupId, channelId);
-        recyclerView.setLayoutManager(new LinearLayoutManager(this));
-        recyclerView.setAdapter(adapter);
+        if (recyclerView != null) {
+            recyclerView.setLayoutManager(new LinearLayoutManager(this));
+            recyclerView.setAdapter(adapter);
+        }
 
-        backBtn.setOnClickListener(v -> finish());
+        if (backBtn != null) backBtn.setOnClickListener(v -> finish());
 
-        // Load my profile
+        // Load my profile info
         FirebaseDatabase.getInstance().getReference("Accounts").child(myUid)
                 .addListenerForSingleValueEvent(new ValueEventListener() {
                     @Override
                     public void onDataChange(DataSnapshot snapshot) {
                         Account acc = snapshot.getValue(Account.class);
                         if (acc != null) {
-                            myName = acc.getFirstName() + " " + acc.getLastName();
-                            myDp = acc.getDp();
+                            String first = acc.getFirstName() != null ? acc.getFirstName() : "";
+                            String last  = acc.getLastName()  != null ? acc.getLastName()  : "";
+                            myName = (first + " " + last).trim();
+                            myDp   = acc.getDp();
                         }
                     }
                     @Override public void onCancelled(DatabaseError error) {}
                 });
 
-        // Load group settings
+        // Load group settings (for restriction flags)
         FirebaseDatabase.getInstance().getReference("Groups").child(groupId)
                 .addValueEventListener(new ValueEventListener() {
                     @Override
@@ -118,8 +131,8 @@ public class GroupChannelChatActivity extends AppCompatActivity {
                     @Override public void onCancelled(DatabaseError error) {}
                 });
 
-        sendBtn.setOnClickListener(v -> sendTextMessage());
-        attachBtn.setOnClickListener(v -> pickImage());
+        if (sendBtn != null) sendBtn.setOnClickListener(v -> sendTextMessage());
+        if (attachBtn != null) attachBtn.setOnClickListener(v -> pickImage());
         setupVoiceButton();
 
         // Load messages
@@ -131,7 +144,7 @@ public class GroupChannelChatActivity extends AppCompatActivity {
                     msg.setMessageId(snapshot.getKey());
                     messageList.add(msg);
                     adapter.notifyItemInserted(messageList.size() - 1);
-                    recyclerView.smoothScrollToPosition(messageList.size() - 1);
+                    if (recyclerView != null) recyclerView.smoothScrollToPosition(messageList.size() - 1);
                 }
             }
             @Override
@@ -141,14 +154,15 @@ public class GroupChannelChatActivity extends AppCompatActivity {
                 String key = snapshot.getKey();
                 for (int i = 0; i < messageList.size(); i++) {
                     if (key != null && key.equals(messageList.get(i).getMessageId())) {
+                        msg.setMessageId(key);
                         messageList.set(i, msg);
-                        messageList.get(i).setMessageId(key);
                         adapter.notifyItemChanged(i);
                         break;
                     }
                 }
             }
-            @Override public void onChildRemoved(DataSnapshot s) {
+            @Override
+            public void onChildRemoved(DataSnapshot s) {
                 String key = s.getKey();
                 messageList.removeIf(m -> key != null && key.equals(m.getMessageId()));
                 adapter.notifyDataSetChanged();
@@ -162,15 +176,17 @@ public class GroupChannelChatActivity extends AppCompatActivity {
         if (currentGroup == null) return;
         boolean isAdmin = "admin".equals(myRole) || "moderator".equals(myRole);
         boolean blocked = currentGroup.isMessagingBlocked() && !isAdmin;
-        messageInput.setEnabled(!blocked);
-        sendBtn.setEnabled(!blocked);
-        voiceMsgBtn.setEnabled(!blocked);
-        attachBtn.setEnabled(!blocked && !currentGroup.isFilesBlocked());
-        if (blocked) messageInput.setHint("Mesaj göndermek kısıtlandı");
-        else messageInput.setHint("Mesaj yaz...");
+        if (messageInput != null) {
+            messageInput.setEnabled(!blocked);
+            messageInput.setHint(blocked ? "Mesaj göndermek kısıtlandı" : "Mesaj yaz...");
+        }
+        if (sendBtn    != null) sendBtn.setEnabled(!blocked);
+        if (voiceMsgBtn != null) voiceMsgBtn.setEnabled(!blocked);
+        if (attachBtn  != null) attachBtn.setEnabled(!blocked && !currentGroup.isFilesBlocked());
     }
 
     private void sendTextMessage() {
+        if (messageInput == null) return;
         String text = messageInput.getText().toString().trim();
         if (text.isEmpty()) return;
 
@@ -186,7 +202,8 @@ public class GroupChannelChatActivity extends AppCompatActivity {
         if (messageId == null) return;
 
         GroupMessage msg = new GroupMessage(messageId, myUid,
-                myName != null ? myName : "Ben", myDp != null ? myDp : "",
+                myName != null ? myName : "Ben",
+                myDp   != null ? myDp   : "",
                 text, "text", timestamp);
         messagesRef.child(messageId).setValue(msg);
         messageInput.setText("");
@@ -206,32 +223,38 @@ public class GroupChannelChatActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == PICK_IMAGE && resultCode == RESULT_OK && data != null && data.getData() != null) {
+        if (requestCode == PICK_IMAGE && resultCode == RESULT_OK
+                && data != null && data.getData() != null) {
             Uri imageUri = data.getData();
             String imageId = UUID.randomUUID().toString();
             StorageReference imageRef = storageRef.child("images/" + imageId + ".jpg");
             imageRef.putFile(imageUri)
                     .addOnSuccessListener(task -> imageRef.getDownloadUrl()
                             .addOnSuccessListener(uri -> {
-                                String timestamp = new SimpleDateFormat("HH:mm").format(Calendar.getInstance().getTime());
+                                String timestamp = new SimpleDateFormat("HH:mm")
+                                        .format(Calendar.getInstance().getTime());
                                 String messageId = messagesRef.push().getKey();
                                 if (messageId == null) return;
                                 GroupMessage msg = new GroupMessage(messageId, myUid,
-                                        myName != null ? myName : "Ben", myDp != null ? myDp : "",
+                                        myName != null ? myName : "Ben",
+                                        myDp   != null ? myDp   : "",
                                         "", "image", timestamp);
                                 msg.setImageUrl(uri.toString());
                                 messagesRef.child(messageId).setValue(msg);
                             }))
-                    .addOnFailureListener(e -> Toast.makeText(this, "Resim yüklenemedi", Toast.LENGTH_SHORT).show());
+                    .addOnFailureListener(e ->
+                            Toast.makeText(this, "Resim yüklenemedi", Toast.LENGTH_SHORT).show());
         }
     }
 
     private void setupVoiceButton() {
+        if (voiceMsgBtn == null) return;
         voiceMsgBtn.setOnTouchListener((v, event) -> {
             if (event.getAction() == MotionEvent.ACTION_DOWN) {
-                startVoiceRecording();
+                requestAudioAndStartRecord();
                 return true;
-            } else if (event.getAction() == MotionEvent.ACTION_UP || event.getAction() == MotionEvent.ACTION_CANCEL) {
+            } else if (event.getAction() == MotionEvent.ACTION_UP
+                    || event.getAction() == MotionEvent.ACTION_CANCEL) {
                 stopAndSendVoiceMessage();
                 return true;
             }
@@ -239,15 +262,37 @@ public class GroupChannelChatActivity extends AppCompatActivity {
         });
     }
 
+    private void requestAudioAndStartRecord() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this,
+                    new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
+            return;
+        }
+        startVoiceRecording();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode,
+                                           @NonNull String[] permissions,
+                                           @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_AUDIO && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            startVoiceRecording();
+        }
+    }
+
     private void startVoiceRecording() {
         if (isRecording) return;
         boolean started = audioRecorder.startRecording();
         if (started) {
             isRecording = true;
-            chronometer.setVisibility(View.VISIBLE);
-            chronometer.setBase(SystemClock.elapsedRealtime());
-            chronometer.start();
-            voiceMsgBtn.setImageResource(android.R.drawable.ic_btn_speak_now);
+            if (chronometer != null) {
+                chronometer.setVisibility(View.VISIBLE);
+                chronometer.setBase(SystemClock.elapsedRealtime());
+                chronometer.start();
+            }
             Toast.makeText(this, "Kayıt başladı...", Toast.LENGTH_SHORT).show();
         } else {
             Toast.makeText(this, "Mikrofon izni gerekli", Toast.LENGTH_SHORT).show();
@@ -256,30 +301,39 @@ public class GroupChannelChatActivity extends AppCompatActivity {
 
     private void stopAndSendVoiceMessage() {
         if (!isRecording) return;
-        chronometer.stop();
-        chronometer.setVisibility(View.GONE);
+        if (chronometer != null) { chronometer.stop(); chronometer.setVisibility(View.GONE); }
         isRecording = false;
-        voiceMsgBtn.setImageResource(android.R.drawable.ic_btn_speak_now);
 
         String filePath = audioRecorder.stopRecording();
-        if (filePath == null) { Toast.makeText(this, "Kayıt başarısız", Toast.LENGTH_SHORT).show(); return; }
+        if (filePath == null) {
+            Toast.makeText(this, "Kayıt başarısız", Toast.LENGTH_SHORT).show();
+            return;
+        }
 
         File audioFile = new File(filePath);
+        if (!audioFile.exists()) {
+            Toast.makeText(this, "Ses dosyası bulunamadı", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
         String audioId = UUID.randomUUID().toString();
         StorageReference audioRef = storageRef.child("voice/" + audioId + ".3gp");
         audioRef.putFile(Uri.fromFile(audioFile))
                 .addOnSuccessListener(task -> audioRef.getDownloadUrl()
                         .addOnSuccessListener(uri -> {
-                            String timestamp = new SimpleDateFormat("HH:mm").format(Calendar.getInstance().getTime());
+                            String timestamp = new SimpleDateFormat("HH:mm")
+                                    .format(Calendar.getInstance().getTime());
                             String messageId = messagesRef.push().getKey();
                             if (messageId == null) return;
                             GroupMessage msg = new GroupMessage(messageId, myUid,
-                                    myName != null ? myName : "Ben", myDp != null ? myDp : "",
+                                    myName != null ? myName : "Ben",
+                                    myDp   != null ? myDp   : "",
                                     "🎵 Sesli mesaj", "voice", timestamp);
                             msg.setVoiceUrl(uri.toString());
                             messagesRef.child(messageId).setValue(msg);
                         }))
-                .addOnFailureListener(e -> Toast.makeText(this, "Sesli mesaj gönderilemedi", Toast.LENGTH_SHORT).show());
+                .addOnFailureListener(e ->
+                        Toast.makeText(this, "Sesli mesaj gönderilemedi", Toast.LENGTH_SHORT).show());
     }
 
     @Override
